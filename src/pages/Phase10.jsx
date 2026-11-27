@@ -12,6 +12,11 @@ export default function Phase10() {
   const [addScorePlayerIndex, setAddScorePlayerIndex] = useState(null)
   const [scoreToAdd, setScoreToAdd] = useState('')
   const [extraRounds, setExtraRounds] = useState(0)
+  const [dealerIndex, setDealerIndex] = useState(null)
+  const [showRoundModal, setShowRoundModal] = useState(false)
+  const [roundEntries, setRoundEntries] = useState([])
+  const [editingIndex, setEditingIndex] = useState(null)
+  const [editingName, setEditingName] = useState('')
 
   const phases = [
     'Phase 1: 2 sets of 3',
@@ -64,8 +69,25 @@ export default function Phase10() {
     setPlayers(newPlayers)
   }
 
+  const startEditing = (index) => {
+    setEditingIndex(index)
+    setEditingName(players[index].name)
+  }
+
+  const commitRename = () => {
+    const name = editingName.trim()
+    if (editingIndex !== null && name) {
+      setPlayers(players.map((p, i) => (i === editingIndex ? { ...p, name } : p)))
+    }
+    setEditingIndex(null)
+  }
+
   const removePlayer = (index) => {
     setPlayers(players.filter((_, i) => i !== index))
+    if (dealerIndex !== null) {
+      if (index === dealerIndex) setDealerIndex(null)
+      else if (index < dealerIndex) setDealerIndex(dealerIndex - 1)
+    }
   }
 
   const updatePlayerScore = (playerIndex, value) => {
@@ -114,7 +136,8 @@ export default function Phase10() {
       const newGame = {
         name: gameName.trim(),
         date: new Date().toISOString(),
-        players: players
+        players: players,
+        dealerIndex: dealerIndex
       }
       const updated = [...savedGames, newGame]
       localStorage.setItem('phase10-saved-games', JSON.stringify(updated))
@@ -126,6 +149,7 @@ export default function Phase10() {
 
   const loadGame = (game) => {
     setPlayers(game.players)
+    setDealerIndex(game.dealerIndex ?? null)
     // Calculate extraRounds based on the loaded players' extraRoundsHistory
     const maxExtraRounds = Math.max(0, ...game.players.map(p => (p.extraRoundsHistory || []).length))
     setExtraRounds(maxExtraRounds)
@@ -138,9 +162,52 @@ export default function Phase10() {
     setSavedGames(updated)
   }
 
+  const nextDealer = () => {
+    if (players.length === 0) return
+    setDealerIndex(dealerIndex === null ? 0 : (dealerIndex + 1) % players.length)
+  }
+
+  const openRoundModal = () => {
+    setRoundEntries(players.map(() => ({ completed: false, points: '' })))
+    setShowRoundModal(true)
+  }
+
+  const updateRoundEntry = (index, changes) => {
+    setRoundEntries(roundEntries.map((e, i) => (i === index ? { ...e, ...changes } : e)))
+  }
+
+  const finishRound = () => {
+    setPlayers(players.map((player, i) => {
+      const entry = roundEntries[i] || { completed: false, points: '' }
+      const phaseHistory = [...player.phaseHistory]
+      let currentPhase = player.currentPhase
+      if (entry.completed && !phaseHistory[currentPhase - 1]) {
+        phaseHistory[currentPhase - 1] = true
+        if (currentPhase < 10) currentPhase += 1
+      }
+      return {
+        ...player,
+        phaseHistory,
+        currentPhase,
+        score: (player.score || 0) + (parseInt(entry.points) || 0)
+      }
+    }))
+    nextDealer()
+    setShowRoundModal(false)
+  }
+
+  const getLeaders = () => {
+    if (players.length === 0) return []
+    const best = players.reduce((b, p) =>
+      p.currentPhase > b.currentPhase || (p.currentPhase === b.currentPhase && p.score < b.score) ? p : b
+    )
+    return players.filter(p => p.currentPhase === best.currentPhase && p.score === best.score)
+  }
+
   const newGame = () => {
     setPlayers([])
     setExtraRounds(0)
+    setDealerIndex(null)
   }
 
   return (
@@ -186,7 +253,29 @@ export default function Phase10() {
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
               {players.map((player, index) => (
                 <div key={index} className="mac-tag">
-                  <span>{player.name}</span>
+                  {editingIndex === index ? (
+                    <input
+                      type="text"
+                      value={editingName}
+                      onChange={(e) => setEditingName(e.target.value)}
+                      onBlur={commitRename}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') commitRename()
+                        if (e.key === 'Escape') setEditingIndex(null)
+                      }}
+                      className="mac-input"
+                      style={{ width: '120px', padding: '0 4px' }}
+                      autoFocus
+                    />
+                  ) : (
+                    <span
+                      onClick={() => startEditing(index)}
+                      style={{ cursor: 'text' }}
+                      title="Click to rename"
+                    >
+                      {player.name}
+                    </span>
+                  )}
                   <span className="mac-tag-close" onClick={() => removePlayer(index)}>×</span>
                 </div>
               ))}
@@ -195,6 +284,12 @@ export default function Phase10() {
 
           {players.length > 0 && (
             <div style={{ overflowX: 'auto', marginTop: '20px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '8px' }}>
+                <span>
+                  🃏 Dealer: <strong>{dealerIndex !== null ? players[dealerIndex].name : 'click a name below to pick'}</strong>
+                </span>
+                <button onClick={openRoundModal} className="mac-button">Next Round ▶</button>
+              </div>
               <table className="mac-table">
                 <thead>
                   <tr>
@@ -222,7 +317,13 @@ export default function Phase10() {
                 <tbody>
                   {players.map((player, pIndex) => (
                     <tr key={pIndex}>
-                      <td style={{ fontWeight: 'bold' }}>{player.name}</td>
+                      <td
+                        style={{ fontWeight: 'bold', cursor: 'pointer', background: dealerIndex === pIndex ? '#ffe9a8' : undefined }}
+                        onClick={() => setDealerIndex(pIndex)}
+                        title="Click to set as dealer"
+                      >
+                        {dealerIndex === pIndex && '🃏 '}{player.name}
+                      </td>
                       <td style={{ textAlign: 'center' }}>{player.currentPhase}</td>
                       <td>
                         <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
@@ -295,18 +396,90 @@ export default function Phase10() {
                 </tbody>
               </table>
 
-              <div className="mac-groupbox" style={{ marginTop: '20px' }}>
-                <div className="mac-groupbox-label">Phase Reference</div>
-                <div style={{ fontSize: '11px', lineHeight: '1.8' }}>
-                  {phases.map((phase, i) => (
-                    <div key={i}>{phase}</div>
-                  ))}
+              <div style={{ display: 'flex', gap: '20px', marginTop: '20px', alignItems: 'stretch' }}>
+                <div className="mac-groupbox" style={{ flex: '0 0 auto', minWidth: '320px' }}>
+                  <div className="mac-groupbox-label">Phase Reference</div>
+                  <div style={{ fontSize: '11px', lineHeight: '1.8' }}>
+                    {phases.map((phase, i) => (
+                      <div key={i}>{phase}</div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="mac-groupbox" style={{ flex: 1 }}>
+                  <div className="mac-groupbox-label">In the Lead</div>
+                  <div style={{ textAlign: 'center', padding: '16px 8px' }}>
+                    <div style={{ fontSize: '28px' }}>🏆</div>
+                    <div style={{ fontSize: '22px', fontWeight: 'bold', margin: '8px 0' }}>
+                      {getLeaders().map(p => p.name).join(' & ')}
+                    </div>
+                    <div style={{ fontSize: '20px', fontWeight: 'bold' }}>
+                      Phase {getLeaders()[0].currentPhase} · {getLeaders()[0].score} pts
+                    </div>
+                    <div style={{ fontSize: '10px', color: '#666', marginTop: '8px' }}>
+                      Furthest phase, then lowest score
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
           )}
         </div>
       </div>
+
+      {/* Round Modal */}
+      {showRoundModal && (
+        <div className="mac-modal-overlay" onClick={() => setShowRoundModal(false)}>
+          <div className="mac-window" style={{ width: '500px', maxHeight: '80vh', overflow: 'auto' }} onClick={(e) => e.stopPropagation()}>
+            <div className="mac-window-header mac-window-header-active">
+              <div className="mac-window-close" onClick={() => setShowRoundModal(false)}></div>
+              <div className="mac-window-title">End of Round</div>
+              <div style={{ width: '12px' }}></div>
+            </div>
+            <div className="mac-window-content">
+              <p style={{ marginBottom: '12px' }}>Mark who completed their phase and enter points from this round:</p>
+              <table className="mac-table" style={{ marginBottom: '16px' }}>
+                <thead>
+                  <tr>
+                    <th>Player</th>
+                    <th style={{ textAlign: 'center' }}>Completed Phase</th>
+                    <th>Points</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {players.map((player, i) => (
+                    <tr key={i}>
+                      <td style={{ fontWeight: 'bold' }}>{player.name} (Phase {player.currentPhase})</td>
+                      <td style={{ textAlign: 'center' }}>
+                        <input
+                          type="checkbox"
+                          checked={roundEntries[i]?.completed || false}
+                          disabled={player.phaseHistory[player.currentPhase - 1]}
+                          onChange={(e) => updateRoundEntry(i, { completed: e.target.checked })}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="number"
+                          value={roundEntries[i]?.points ?? ''}
+                          onChange={(e) => updateRoundEntry(i, { points: e.target.value })}
+                          className="mac-input"
+                          style={{ width: '80px' }}
+                          placeholder="0"
+                        />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
+                <button onClick={() => setShowRoundModal(false)} className="mac-button">Cancel</button>
+                <button onClick={finishRound} className="mac-button mac-button-primary">Finish Round</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Save Modal */}
       {showSaveModal && (
